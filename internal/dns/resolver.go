@@ -9,6 +9,10 @@ import (
 
 // ResolveTarget resolves FQDN to get IP and port from TXT record with kcp-port prefix
 func ResolveTarget(fqdn string) (string, error) {
+	return ResolveTargetWithConfig(fqdn, DefaultConfig)
+}
+
+func ResolveTargetWithConfig(fqdn string, cfg Config) (string, error) {
 	// Resolve A record to get IP
 	ips, err := net.LookupIP(fqdn)
 	if err != nil {
@@ -28,9 +32,10 @@ func ResolveTarget(fqdn string) (string, error) {
 	}
 
 	var port string
+	prefix := cfg.TXTRecordPrefix + "="
 	for _, txt := range txtRecords {
-		if strings.HasPrefix(txt, "kcp-port=") {
-			port = strings.TrimPrefix(txt, "kcp-port=")
+		if strings.HasPrefix(txt, prefix) {
+			port = strings.TrimPrefix(txt, prefix)
 			break
 		}
 	}

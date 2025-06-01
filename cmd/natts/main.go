@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -48,12 +49,19 @@ func main() {
 		log.Fatal("TARGET_FQDN is required (via flag or environment variable)")
 	}
 
-	// Create server
-	server, err := natts.New(natts.Config{
-		SSHTarget:  *sshTarget,
-		TargetFQDN: *targetFQDN,
-		CFToken:    *cfToken,
-	})
+	// Setup structured logging
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
+		Level: slog.LevelInfo,
+	}))
+
+	// Create server with default configuration
+	config := natts.NewDefaultConfig()
+	config.SSHTarget = *sshTarget
+	config.TargetFQDN = *targetFQDN
+	config.CFToken = *cfToken
+	config.Logger = logger
+
+	server, err := natts.New(config)
 	if err != nil {
 		log.Fatalf("Failed to create natts server: %v", err)
 	}
@@ -68,15 +76,12 @@ func main() {
 
 	go func() {
 		<-sigChan
-		log.Println("Received shutdown signal")
+		logger.Info("received shutdown signal")
 		cancel()
 	}()
 
 	// Start server
-	log.Printf("Starting natts server...")
-	log.Printf("  SSH target: %s", *sshTarget)
-	log.Printf("  Target FQDN: %s", *targetFQDN)
-	log.Printf("  Listen address: %s", *listenAddr)
+	logger.Info("starting natts server", "ssh_target", *sshTarget, "target_fqdn", *targetFQDN, "listen_addr", *listenAddr)
 
 	if err := server.Start(ctx, *listenAddr); err != nil {
 		log.Fatalf("Failed to start server: %v", err)
@@ -84,11 +89,11 @@ func main() {
 
 	// Wait for shutdown
 	<-ctx.Done()
-	log.Println("Shutting down...")
+	logger.Info("shutting down")
 
 	if err := server.Close(); err != nil {
-		log.Printf("Error closing server: %v", err)
+		logger.Error("error closing server", "error", err)
 	}
 
-	log.Println("Server stopped")
+	logger.Info("server stopped")
 }

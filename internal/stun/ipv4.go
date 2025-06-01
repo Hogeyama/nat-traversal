@@ -8,8 +8,22 @@ import (
 	"github.com/pion/stun"
 )
 
+type Config struct {
+	STUNServer string
+	Timeout    time.Duration
+}
+
+var DefaultConfig = Config{
+	STUNServer: "stunserver2025.stunprotocol.org:3478",
+	Timeout:    5 * time.Second,
+}
+
 func GetIPv4AndAvailablePort() (string, int, error) {
-	const stunServer = "stunserver2025.stunprotocol.org:3478"
+	return GetIPv4AndAvailablePortWithConfig(DefaultConfig)
+}
+
+func GetIPv4AndAvailablePortWithConfig(cfg Config) (string, int, error) {
+	stunServer := cfg.STUNServer
 
 	remoteAddr, err := net.ResolveUDPAddr("udp", stunServer)
 	if err != nil {
@@ -24,7 +38,9 @@ func GetIPv4AndAvailablePort() (string, int, error) {
 	defer conn.Close()
 
 	// タイムアウト設定
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if err := conn.SetDeadline(time.Now().Add(cfg.Timeout)); err != nil {
+		return "", 0, fmt.Errorf("failed to set deadline: %w", err)
+	}
 
 	// STUN Binding Request作成
 	message := stun.MustBuild(stun.TransactionID, stun.BindingRequest)
@@ -59,7 +75,11 @@ func GetIPv4AndAvailablePort() (string, int, error) {
 
 // GetIPv4FromLocalPort discovers external IP and port using a specific local UDP port
 func GetIPv4FromLocalPort(localPort int) (string, int, error) {
-	const stunServer = "stunserver2025.stunprotocol.org:3478"
+	return GetIPv4FromLocalPortWithConfig(localPort, DefaultConfig)
+}
+
+func GetIPv4FromLocalPortWithConfig(localPort int, cfg Config) (string, int, error) {
+	stunServer := cfg.STUNServer
 
 	// UDPでSTUNサーバに接続（指定されたローカルポートを使用）
 	localAddr := &net.UDPAddr{Port: localPort}
@@ -75,7 +95,9 @@ func GetIPv4FromLocalPort(localPort int) (string, int, error) {
 	defer conn.Close()
 
 	// タイムアウト設定
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if err := conn.SetDeadline(time.Now().Add(cfg.Timeout)); err != nil {
+		return "", 0, fmt.Errorf("failed to set deadline: %w", err)
+	}
 
 	// STUN Binding Request作成
 	message := stun.MustBuild(stun.TransactionID, stun.BindingRequest)

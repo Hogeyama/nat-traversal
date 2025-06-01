@@ -75,6 +75,54 @@ go test ./...
 
 The project uses Go modules and Nix flakes for dependency management and reproducible builds.
 
+## Configuration System
+
+The application now supports comprehensive configuration through structured Config types:
+
+### STUN Configuration (`internal/stun`)
+- `STUNServer`: STUN server address (default: "stunserver2025.stunprotocol.org:3478")
+- `Timeout`: Connection timeout for STUN operations (default: 5 seconds)
+
+### DNS Configuration (`internal/dns`)
+- `TXTRecordPrefix`: Prefix for TXT records storing port information (default: "kcp-port")
+
+### natts Server Configuration (`internal/natts`)
+- `KCPDataShards`: KCP data shards for error correction (default: 10)
+- `KCPParityShards`: KCP parity shards for error correction (default: 3)  
+- `ConnTimeout`: Connection timeout for KCP sessions (default: 5 minutes)
+- `MonitorInterval`: Interval for connection monitoring (default: 30 seconds)
+- `IdleRestartInterval`: Idle time before restarting STUN discovery (default: 5 minutes)
+- `Logger`: Structured logger instance (default: slog.Default())
+
+### nattc Client Configuration (`internal/nattc`)
+- `KCPDataShards`: KCP data shards for error correction (default: 10)
+- `KCPParityShards`: KCP parity shards for error correction (default: 3)
+- `Logger`: Structured logger instance (default: slog.Default())
+
+All configuration has sensible defaults and can be customized for different environments.
+
+## Logging System
+
+The application uses Go's built-in `log/slog` package for structured logging:
+
+### Log Levels
+- **Info**: General operational information (startup, connections, DNS updates)
+- **Debug**: Detailed debugging information (connection details, resolution steps)
+- **Error**: Error conditions that need attention (connection failures, DNS errors)
+
+### Structured Fields
+Logs include structured key-value pairs for better analysis:
+- `ip`, `port`: Network addresses
+- `remote_addr`, `target_addr`: Connection endpoints  
+- `fqdn`, `target_fqdn`: Domain names
+- `error`: Error details
+- `active_connections`: Connection count tracking
+- `listen_addr`: Server listening addresses
+
+### Configuration
+Logger instances are configurable per component and default to text output with Info level.
+Both natts and nattc main applications initialize loggers with appropriate handlers.
+
 ## Development Roadmap
 
 ### Completed ✅
@@ -92,21 +140,18 @@ The project uses Go modules and Nix flakes for dependency management and reprodu
 - [x] Fix internal/dns/updater.go to create new DNS records when they don't exist instead of erroring
 - [x] Add DNS resolver functionality for nattc to find natts server via DNS
 - [x] Add end-to-end testing script for complete workflow validation
+- [x] Externalize hardcoded configuration values (STUN server, TXT record prefix, KCP parameters)
+- [x] Fix TXT record double-quoting issue and verify proper cloudflare-go library usage
+- [x] Refactor natts.Server.Start method complexity (responsibility separation, method splitting)
+- [x] Improve STUN error handling (properly handle SetDeadline errors)
+- [x] Introduce structured logging (log/slog) with configurable levels and structured output
 
 ### TODO
 
 #### Architecture Improvements
 
-**High Priority:**
-
-- [ ] Externalize hardcoded configuration values (STUN server, TXT record prefix, KCP parameters)
-- [ ] Fix TXT record double-quoting issue and verify proper cloudflare-go library usage
-- [ ] Refactor natts.Server.Start method complexity (responsibility separation, method splitting)
-
 **Medium Priority:**
 
-- [ ] Improve STUN error handling (properly handle SetDeadline errors)
-- [ ] Introduce structured logging (log/slog or external library like zap/logrus)
 - [ ] Fix context usage (use passed ctx instead of context.Background() in DNS operations)
 - [ ] Implement graceful shutdown for active connections in natts server
 - [ ] Deduplicate code between nattc/client.go and nattc/proxy.go into common helper functions

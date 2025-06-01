@@ -7,7 +7,19 @@ import (
 	"strings"
 )
 
+type Config struct {
+	TXTRecordPrefix string
+}
+
+var DefaultConfig = Config{
+	TXTRecordPrefix: "kcp-port",
+}
+
 func UpdateRecords(ctx context.Context, apiToken, fqdn, ipv4 string, port int) error {
+	return UpdateRecordsWithConfig(ctx, apiToken, fqdn, ipv4, port, DefaultConfig)
+}
+
+func UpdateRecordsWithConfig(ctx context.Context, apiToken, fqdn, ipv4 string, port int, cfg Config) error {
 	api, err := cloudflare.NewWithAPIToken(apiToken)
 	if err != nil {
 		return err
@@ -24,7 +36,7 @@ func UpdateRecords(ctx context.Context, apiToken, fqdn, ipv4 string, port int) e
 		return err
 	}
 
-	return upsertTXTRecord(ctx, api, rc, fqdn, port)
+	return upsertTXTRecord(ctx, api, rc, fqdn, port, cfg)
 }
 
 func getZoneId(api *cloudflare.API, fqdn string) (string, error) {
@@ -89,8 +101,8 @@ func upsertIPv4Record(ctx context.Context, api *cloudflare.API, rc *cloudflare.R
 	return nil
 }
 
-func upsertTXTRecord(ctx context.Context, api *cloudflare.API, rc *cloudflare.ResourceContainer, fqdn string, port int) error {
-	content := fmt.Sprintf("\"kcp-port=%d\"", port)
+func upsertTXTRecord(ctx context.Context, api *cloudflare.API, rc *cloudflare.ResourceContainer, fqdn string, port int, cfg Config) error {
+	content := fmt.Sprintf("%s=%d", cfg.TXTRecordPrefix, port)
 	txtRecordID, err := getRecordId(ctx, api, rc, "TXT", fqdn)
 	if err != nil {
 		// Record doesn't exist, create it

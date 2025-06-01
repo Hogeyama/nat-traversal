@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net"
 	"sync"
 	"time"
@@ -19,6 +19,8 @@ type Server struct {
 	sshTarget  string
 	targetFQDN string
 	listener   *kcp.Listener
+	config     Config
+	logger     *slog.Logger
 
 	// Connection tracking
 	connMutex         sync.RWMutex
@@ -30,96 +32,168 @@ type Server struct {
 }
 
 type Config struct {
-	SSHTarget  string
-	TargetFQDN string
-	CFToken    string
+	SSHTarget           string
+	TargetFQDN          string
+	CFToken             string
+	KCPDataShards       int
+	KCPParityShards     int
+	ConnTimeout         time.Duration
+	MonitorInterval     time.Duration
+	IdleRestartInterval time.Duration
+	STUNConfig          stun.Config
+	DNSConfig           dns.Config
+	Logger              *slog.Logger
+}
+
+func NewDefaultConfig() Config {
+	return Config{
+		KCPDataShards:       10,
+		KCPParityShards:     3,
+		ConnTimeout:         5 * time.Minute,
+		MonitorInterval:     30 * time.Second,
+		IdleRestartInterval: 5 * time.Minute,
+		STUNConfig:          stun.DefaultConfig,
+		DNSConfig:           dns.DefaultConfig,
+		Logger:              slog.Default(),
+	}
 }
 
 func New(cfg Config) (*Server, error) {
+	// Apply defaults for unset values
+	if cfg.KCPDataShards == 0 {
+		cfg.KCPDataShards = 10
+	}
+	if cfg.KCPParityShards == 0 {
+		cfg.KCPParityShards = 3
+	}
+	if cfg.ConnTimeout == 0 {
+		cfg.ConnTimeout = 5 * time.Minute
+	}
+	if cfg.MonitorInterval == 0 {
+		cfg.MonitorInterval = 30 * time.Second
+	}
+	if cfg.IdleRestartInterval == 0 {
+		cfg.IdleRestartInterval = 5 * time.Minute
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
+
 	return &Server{
 		cfToken:      cfg.CFToken,
 		sshTarget:    cfg.SSHTarget,
 		targetFQDN:   cfg.TargetFQDN,
+		config:       cfg,
+		logger:       cfg.Logger,
 		lastConnTime: time.Now(),
 	}, nil
 }
 
 func (s *Server) Start(ctx context.Context, listenAddr string) error {
-	// Parse listen address to get desired port
-	var localPort int
-	if listenAddr == ":0" {
-		// For port 0, we need to discover first, then bind to that port
-		externalIP, externalPort, err := stun.GetIPv4AndAvailablePort()
-		if err != nil {
-			return fmt.Errorf("failed to discover external IP and port: %w", err)
-		}
-		log.Printf("natts: discovered external IP %s, port %d", externalIP, externalPort)
-		
-		// Update DNS records first
-		dnsCtx := context.Background()
-		if err := dns.UpdateRecords(dnsCtx, s.cfToken, s.targetFQDN, externalIP, externalPort); err != nil {
-			return fmt.Errorf("failed to update DNS records: %w", err)
-		}
-		log.Printf("natts: DNS records updated for %s", s.targetFQDN)
-		
-		// Use the discovered port for KCP listener
-		listenAddr = fmt.Sprintf(":%d", externalPort)
-		localPort = externalPort
-	} else {
-		// Parse specific port from listenAddr
-		_, portStr, err := net.SplitHostPort("localhost" + listenAddr)
-		if err != nil {
-			return fmt.Errorf("failed to parse listen address: %w", err)
-		}
-		port, err := net.LookupPort("udp", portStr)
-		if err != nil {
-			return fmt.Errorf("failed to parse port: %w", err)
-		}
-		localPort = port
-		
-		// Discover external IP and port via STUN using the specified port
-		if err := s.discoverAndRegister(localPort); err != nil {
-			return fmt.Errorf("failed to discover and register: %w", err)
-		}
+	// Determine local port and perform STUN discovery/DNS registration
+	localPort, actualListenAddr, err := s.setupNetworking(listenAddr)
+	if err != nil {
+		return err
+	}
+
+	// Start KCP listener
+	if err := s.startKCPListener(actualListenAddr); err != nil {
+		return err
 	}
 
 	s.localPort = localPort
 
+	// Start background services
+	s.startBackgroundServices(ctx)
+
+	return nil
+}
+
+func (s *Server) setupNetworking(listenAddr string) (int, string, error) {
+	if listenAddr == ":0" {
+		return s.setupDynamicPort()
+	} else {
+		return s.setupStaticPort(listenAddr)
+	}
+}
+
+func (s *Server) setupDynamicPort() (int, string, error) {
+	// For port 0, we need to discover first, then bind to that port
+	externalIP, externalPort, err := stun.GetIPv4AndAvailablePortWithConfig(s.config.STUNConfig)
+	if err != nil {
+		return 0, "", fmt.Errorf("failed to discover external IP and port: %w", err)
+	}
+	s.logger.Info("discovered external IP and port", "ip", externalIP, "port", externalPort)
+	
+	// Update DNS records first
+	dnsCtx := context.Background()
+	if err := dns.UpdateRecordsWithConfig(dnsCtx, s.cfToken, s.targetFQDN, externalIP, externalPort, s.config.DNSConfig); err != nil {
+		return 0, "", fmt.Errorf("failed to update DNS records: %w", err)
+	}
+	s.logger.Info("DNS records updated", "fqdn", s.targetFQDN)
+	
+	// Use the discovered port for KCP listener
+	listenAddr := fmt.Sprintf(":%d", externalPort)
+	return externalPort, listenAddr, nil
+}
+
+func (s *Server) setupStaticPort(listenAddr string) (int, string, error) {
+	// Parse specific port from listenAddr
+	_, portStr, err := net.SplitHostPort("localhost" + listenAddr)
+	if err != nil {
+		return 0, "", fmt.Errorf("failed to parse listen address: %w", err)
+	}
+	port, err := net.LookupPort("udp", portStr)
+	if err != nil {
+		return 0, "", fmt.Errorf("failed to parse port: %w", err)
+	}
+	
+	// Discover external IP and port via STUN using the specified port
+	if err := s.discoverAndRegister(port); err != nil {
+		return 0, "", fmt.Errorf("failed to discover and register: %w", err)
+	}
+	
+	return port, listenAddr, nil
+}
+
+func (s *Server) startKCPListener(listenAddr string) error {
 	// Start KCP listener on the determined port
-	listener, err := kcp.ListenWithOptions(listenAddr, nil, 10, 3)
+	listener, err := kcp.ListenWithOptions(listenAddr, nil, s.config.KCPDataShards, s.config.KCPParityShards)
 	if err != nil {
 		return fmt.Errorf("failed to start KCP listener: %w", err)
 	}
 	s.listener = listener
 
 	actualAddr := listener.Addr().(*net.UDPAddr)
-	log.Printf("natts: KCP listener started on %s (actual port: %d)", listenAddr, actualAddr.Port)
+	s.logger.Info("KCP listener started", "listen_addr", listenAddr, "actual_port", actualAddr.Port)
+	
+	return nil
+}
 
+func (s *Server) startBackgroundServices(ctx context.Context) {
 	// Start connection monitoring
 	go s.connectionMonitor(ctx)
 
 	// Start accept loop
 	s.startAcceptLoop()
-
-	return nil
 }
 
 func (s *Server) discoverAndRegister(localPort int) error {
 	// Discover external IP and port via STUN using the same port as KCP listener
-	externalIP, externalPort, err := stun.GetIPv4FromLocalPort(localPort)
+	externalIP, externalPort, err := stun.GetIPv4FromLocalPortWithConfig(localPort, s.config.STUNConfig)
 	if err != nil {
 		return fmt.Errorf("failed to discover external IP and port: %w", err)
 	}
 
-	log.Printf("natts: discovered external IP %s, port %d (local port: %d)", externalIP, externalPort, localPort)
+	s.logger.Info("discovered external IP and port", "ip", externalIP, "port", externalPort, "local_port", localPort)
 
 	// Update DNS records
 	ctx := context.Background()
-	if err := dns.UpdateRecords(ctx, s.cfToken, s.targetFQDN, externalIP, externalPort); err != nil {
+	if err := dns.UpdateRecordsWithConfig(ctx, s.cfToken, s.targetFQDN, externalIP, externalPort, s.config.DNSConfig); err != nil {
 		return fmt.Errorf("failed to update DNS records: %w", err)
 	}
 
-	log.Printf("natts: DNS records updated for %s", s.targetFQDN)
+	s.logger.Info("DNS records updated", "fqdn", s.targetFQDN)
 	return nil
 }
 
@@ -163,7 +237,7 @@ func (s *Server) acceptLoop(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			default:
-				log.Printf("natts: failed to accept connection: %v", err)
+				s.logger.Error("failed to accept connection", "error", err)
 				return
 			}
 		}
@@ -175,10 +249,10 @@ func (s *Server) acceptLoop(ctx context.Context) {
 func (s *Server) handleConnection(kcpConn *kcp.UDPSession) {
 	defer kcpConn.Close()
 
-	log.Printf("natts: new connection from %s", kcpConn.RemoteAddr())
+	s.logger.Info("new connection", "remote_addr", kcpConn.RemoteAddr())
 
 	// Configure KCP session timeout
-	kcpConn.SetDeadline(time.Now().Add(5 * time.Minute))
+	kcpConn.SetDeadline(time.Now().Add(s.config.ConnTimeout))
 
 	// Track connection start
 	s.connMutex.Lock()
@@ -186,7 +260,7 @@ func (s *Server) handleConnection(kcpConn *kcp.UDPSession) {
 	connCount := s.activeConns
 	s.connMutex.Unlock()
 
-	log.Printf("natts: active connections: %d", connCount)
+	s.logger.Debug("connection tracking", "active_connections", connCount)
 
 	// Track connection end
 	defer func() {
@@ -195,18 +269,18 @@ func (s *Server) handleConnection(kcpConn *kcp.UDPSession) {
 		s.lastConnTime = time.Now()
 		connCount := s.activeConns
 		s.connMutex.Unlock()
-		log.Printf("natts: connection closed, active connections: %d", connCount)
+		s.logger.Debug("connection closed", "active_connections", connCount)
 	}()
 
 	// Connect to local SSH server
 	sshConn, err := net.DialTimeout("tcp", s.sshTarget, 10*time.Second)
 	if err != nil {
-		log.Printf("natts: failed to connect to SSH server: %v", err)
+		s.logger.Error("failed to connect to SSH server", "error", err)
 		return
 	}
 	defer sshConn.Close()
 
-	log.Printf("natts: connected to SSH server %s", s.sshTarget)
+	s.logger.Debug("connected to SSH server", "target", s.sshTarget)
 
 	// Proxy data between KCP and SSH connections
 	done := make(chan error, 2)
@@ -224,12 +298,12 @@ func (s *Server) handleConnection(kcpConn *kcp.UDPSession) {
 	// Wait for either direction to complete
 	err = <-done
 	if err != nil {
-		log.Printf("natts: proxy error: %v", err)
+		s.logger.Error("proxy error", "error", err)
 	}
 }
 
 func (s *Server) connectionMonitor(ctx context.Context) {
-	ticker := time.NewTicker(30 * time.Second) // Check every 30 seconds
+	ticker := time.NewTicker(s.config.MonitorInterval)
 	defer ticker.Stop()
 
 	for {
@@ -242,9 +316,9 @@ func (s *Server) connectionMonitor(ctx context.Context) {
 			lastConnTime := s.lastConnTime
 			s.connMutex.RUnlock()
 
-			// If no active connections and it's been 5 minutes since last connection
-			if activeConns == 0 && time.Since(lastConnTime) > 5*time.Minute {
-				log.Printf("natts: no connections for 5 minutes, restarting STUN discovery")
+			// If no active connections and it's been specified interval since last connection
+			if activeConns == 0 && time.Since(lastConnTime) > s.config.IdleRestartInterval {
+				s.logger.Info("restarting STUN discovery due to idle timeout", "idle_duration", time.Since(lastConnTime))
 
 				// Stop accept loop to prevent panic
 				s.stopAcceptLoop()
@@ -257,19 +331,19 @@ func (s *Server) connectionMonitor(ctx context.Context) {
 
 				// Restart STUN discovery and DNS registration
 				if err := s.discoverAndRegister(s.localPort); err != nil {
-					log.Printf("natts: failed to restart STUN discovery: %v", err)
+					s.logger.Error("failed to restart STUN discovery", "error", err)
 				} else {
-					log.Printf("natts: STUN discovery completed")
+					s.logger.Info("STUN discovery completed")
 				}
 
 				// Restart KCP listener on the same port
 				listenAddr := fmt.Sprintf(":%d", s.localPort)
-				listener, err := kcp.ListenWithOptions(listenAddr, nil, 10, 3)
+				listener, err := kcp.ListenWithOptions(listenAddr, nil, s.config.KCPDataShards, s.config.KCPParityShards)
 				if err != nil {
-					log.Printf("natts: failed to restart KCP listener: %v", err)
+					s.logger.Error("failed to restart KCP listener", "error", err)
 				} else {
 					s.listener = listener
-					log.Printf("natts: KCP listener restarted on %s", listenAddr)
+					s.logger.Info("KCP listener restarted", "listen_addr", listenAddr)
 					
 					// Restart accept loop
 					s.startAcceptLoop()

@@ -3,7 +3,7 @@ package nattc
 import (
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"os"
 
 	"github.com/Hogeyama/ddns-updater/internal/dns"
@@ -13,32 +13,49 @@ import (
 // ProxyClient implements ProxyCommand functionality for SSH
 type ProxyClient struct {
 	targetFQDN string
+	config     Config
+	logger     *slog.Logger
 }
 
 func NewProxyClient(targetFQDN string) *ProxyClient {
+	defaultConfig := NewDefaultConfig()
+	defaultConfig.TargetFQDN = targetFQDN
 	return &ProxyClient{
 		targetFQDN: targetFQDN,
+		config:     defaultConfig,
+		logger:     defaultConfig.Logger,
+	}
+}
+
+func NewProxyClientWithConfig(cfg Config) *ProxyClient {
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
+	return &ProxyClient{
+		targetFQDN: cfg.TargetFQDN,
+		config:     cfg,
+		logger:     cfg.Logger,
 	}
 }
 
 // RunProxy connects to natts and proxies stdin/stdout for SSH ProxyCommand
 func (p *ProxyClient) RunProxy() error {
 	// Resolve target FQDN to get natts IP and port
-	targetAddr, err := dns.ResolveTarget(p.targetFQDN)
+	targetAddr, err := dns.ResolveTargetWithConfig(p.targetFQDN, p.config.DNSConfig)
 	if err != nil {
 		return fmt.Errorf("failed to resolve target: %w", err)
 	}
 
-	log.Printf("nattc-proxy: resolved target to %s", targetAddr)
+	p.logger.Debug("resolved target", "target_addr", targetAddr)
 
 	// Connect to natts via KCP
-	kcpConn, err := kcp.DialWithOptions(targetAddr, nil, 10, 3)
+	kcpConn, err := kcp.DialWithOptions(targetAddr, nil, p.config.KCPDataShards, p.config.KCPParityShards)
 	if err != nil {
 		return fmt.Errorf("failed to connect to natts: %w", err)
 	}
 	defer kcpConn.Close()
 
-	log.Printf("nattc-proxy: connected to natts at %s", targetAddr)
+	p.logger.Debug("connected to natts", "target_addr", targetAddr)
 
 	// Proxy data between stdin/stdout and KCP connection
 	done := make(chan error, 2)
@@ -58,10 +75,10 @@ func (p *ProxyClient) RunProxy() error {
 	// Wait for either direction to complete
 	err = <-done
 	if err != nil {
-		log.Printf("nattc-proxy: proxy error: %v", err)
+		p.logger.Error("proxy error", "error", err)
 	}
 
-	log.Printf("nattc-proxy: connection closed")
+	p.logger.Debug("connection closed")
 	return err
 }
 

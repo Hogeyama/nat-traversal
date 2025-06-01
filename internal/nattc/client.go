@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net"
 
 	"github.com/Hogeyama/ddns-updater/internal/dns"
@@ -14,15 +14,43 @@ import (
 type Client struct {
 	targetFQDN string
 	listener   net.Listener
+	config     Config
+	logger     *slog.Logger
 }
 
 type Config struct {
-	TargetFQDN string
+	TargetFQDN         string
+	KCPDataShards      int
+	KCPParityShards    int
+	DNSConfig          dns.Config
+	Logger             *slog.Logger
+}
+
+func NewDefaultConfig() Config {
+	return Config{
+		KCPDataShards:   10,
+		KCPParityShards: 3,
+		DNSConfig:       dns.DefaultConfig,
+		Logger:          slog.Default(),
+	}
 }
 
 func New(cfg Config) *Client {
+	// Apply defaults for unset values
+	if cfg.KCPDataShards == 0 {
+		cfg.KCPDataShards = 10
+	}
+	if cfg.KCPParityShards == 0 {
+		cfg.KCPParityShards = 3
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
+
 	return &Client{
 		targetFQDN: cfg.TargetFQDN,
+		config:     cfg,
+		logger:     cfg.Logger,
 	}
 }
 
@@ -34,8 +62,8 @@ func (c *Client) Start(ctx context.Context, listenAddr string) error {
 	}
 	c.listener = listener
 
-	log.Printf("nattc: TCP listener started on %s", listenAddr)
-	log.Printf("nattc: will proxy to %s", c.targetFQDN)
+	c.logger.Info("TCP listener started", "listen_addr", listenAddr)
+	c.logger.Info("will proxy to target", "target_fqdn", c.targetFQDN)
 
 	// Accept connections
 	go c.acceptLoop(ctx)
@@ -53,7 +81,7 @@ func (c *Client) acceptLoop(ctx context.Context) {
 
 		conn, err := c.listener.Accept()
 		if err != nil {
-			log.Printf("nattc: failed to accept connection: %v", err)
+			c.logger.Error("failed to accept connection", "error", err)
 			continue
 		}
 
@@ -64,26 +92,26 @@ func (c *Client) acceptLoop(ctx context.Context) {
 func (c *Client) handleConnection(tcpConn net.Conn) {
 	defer tcpConn.Close()
 
-	log.Printf("nattc: new connection from %s", tcpConn.RemoteAddr())
+	c.logger.Info("new connection", "remote_addr", tcpConn.RemoteAddr())
 
 	// Resolve target FQDN to get natts IP and port
-	targetAddr, err := dns.ResolveTarget(c.targetFQDN)
+	targetAddr, err := dns.ResolveTargetWithConfig(c.targetFQDN, c.config.DNSConfig)
 	if err != nil {
-		log.Printf("nattc: failed to resolve target: %v", err)
+		c.logger.Error("failed to resolve target", "error", err)
 		return
 	}
 
-	log.Printf("nattc: resolved target to %s", targetAddr)
+	c.logger.Debug("resolved target", "target_addr", targetAddr)
 
 	// Connect to natts via KCP
-	kcpConn, err := kcp.DialWithOptions(targetAddr, nil, 10, 3)
+	kcpConn, err := kcp.DialWithOptions(targetAddr, nil, c.config.KCPDataShards, c.config.KCPParityShards)
 	if err != nil {
-		log.Printf("nattc: failed to connect to natts: %v", err)
+		c.logger.Error("failed to connect to natts", "error", err)
 		return
 	}
 	defer kcpConn.Close()
 
-	log.Printf("nattc: connected to natts at %s", targetAddr)
+	c.logger.Debug("connected to natts", "target_addr", targetAddr)
 
 	// Proxy data between TCP and KCP connections
 	done := make(chan error, 2)
@@ -101,10 +129,10 @@ func (c *Client) handleConnection(tcpConn net.Conn) {
 	// Wait for either direction to complete
 	err = <-done
 	if err != nil {
-		log.Printf("nattc: proxy error: %v", err)
+		c.logger.Error("proxy error", "error", err)
 	}
 
-	log.Printf("nattc: connection closed")
+	c.logger.Debug("connection closed")
 }
 
 

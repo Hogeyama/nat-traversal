@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -39,6 +40,11 @@ func main() {
 		log.Fatal("TARGET_FQDN is required (via -target flag or TARGET_FQDN environment variable)")
 	}
 
+	// Setup structured logging
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
+		Level: slog.LevelInfo,
+	}))
+
 	if *proxyMode {
 		// ProxyCommand mode: proxy stdin/stdout
 		proxyClient := nattc.NewProxyClient(*targetFQDN)
@@ -49,10 +55,12 @@ func main() {
 	}
 
 	// Server mode: TCP listener
-	// Create client
-	client := nattc.New(nattc.Config{
-		TargetFQDN: *targetFQDN,
-	})
+	// Create client with default configuration
+	config := nattc.NewDefaultConfig()
+	config.TargetFQDN = *targetFQDN
+	config.Logger = logger
+
+	client := nattc.New(config)
 
 	// Setup context for graceful shutdown
 	ctx, cancel := context.WithCancel(context.Background())
@@ -64,15 +72,13 @@ func main() {
 
 	go func() {
 		<-sigChan
-		log.Println("Received shutdown signal")
+		logger.Info("received shutdown signal")
 		cancel()
 	}()
 
 	// Start client
-	log.Printf("Starting nattc client...")
-	log.Printf("  Listen address: %s", *listenAddr)
-	log.Printf("  Target FQDN: %s", *targetFQDN)
-	log.Printf("  Usage: ssh -p %s localhost", (*listenAddr)[1:]) // Remove ':' from port
+	logger.Info("starting nattc client", "listen_addr", *listenAddr, "target_fqdn", *targetFQDN)
+	logger.Info("usage info", "ssh_command", fmt.Sprintf("ssh -p %s localhost", (*listenAddr)[1:]))
 
 	if err := client.Start(ctx, *listenAddr); err != nil {
 		log.Fatalf("Failed to start client: %v", err)
@@ -80,11 +86,11 @@ func main() {
 
 	// Wait for shutdown
 	<-ctx.Done()
-	log.Println("Shutting down...")
+	logger.Info("shutting down")
 
 	if err := client.Close(); err != nil {
-		log.Printf("Error closing client: %v", err)
+		logger.Error("error closing client", "error", err)
 	}
 
-	log.Println("Client stopped")
+	logger.Info("client stopped")
 }
