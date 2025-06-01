@@ -145,6 +145,7 @@ Both natts and nattc main applications initialize loggers with appropriate handl
 - [x] Refactor natts.Server.Start method complexity (responsibility separation, method splitting)
 - [x] Improve STUN error handling (properly handle SetDeadline errors)
 - [x] Introduce structured logging (log/slog) with configurable levels and structured output
+- [x] Fix context usage (use passed ctx instead of context.Background() in DNS operations)
 
 ### TODO
 
@@ -152,7 +153,6 @@ Both natts and nattc main applications initialize loggers with appropriate handl
 
 **Medium Priority:**
 
-- [ ] Fix context usage (use passed ctx instead of context.Background() in DNS operations)
 - [ ] Implement graceful shutdown for active connections in natts server
 - [ ] Deduplicate code between nattc/client.go and nattc/proxy.go into common helper functions
 

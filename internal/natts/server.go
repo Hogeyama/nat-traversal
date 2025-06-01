@@ -91,7 +91,7 @@ func New(cfg Config) (*Server, error) {
 
 func (s *Server) Start(ctx context.Context, listenAddr string) error {
 	// Determine local port and perform STUN discovery/DNS registration
-	localPort, actualListenAddr, err := s.setupNetworking(listenAddr)
+	localPort, actualListenAddr, err := s.setupNetworking(ctx, listenAddr)
 	if err != nil {
 		return err
 	}
@@ -109,15 +109,15 @@ func (s *Server) Start(ctx context.Context, listenAddr string) error {
 	return nil
 }
 
-func (s *Server) setupNetworking(listenAddr string) (int, string, error) {
+func (s *Server) setupNetworking(ctx context.Context, listenAddr string) (int, string, error) {
 	if listenAddr == ":0" {
-		return s.setupDynamicPort()
+		return s.setupDynamicPort(ctx)
 	} else {
-		return s.setupStaticPort(listenAddr)
+		return s.setupStaticPort(ctx, listenAddr)
 	}
 }
 
-func (s *Server) setupDynamicPort() (int, string, error) {
+func (s *Server) setupDynamicPort(ctx context.Context) (int, string, error) {
 	// For port 0, we need to discover first, then bind to that port
 	externalIP, externalPort, err := stun.GetIPv4AndAvailablePortWithConfig(s.config.STUNConfig)
 	if err != nil {
@@ -126,8 +126,7 @@ func (s *Server) setupDynamicPort() (int, string, error) {
 	s.logger.Info("discovered external IP and port", "ip", externalIP, "port", externalPort)
 	
 	// Update DNS records first
-	dnsCtx := context.Background()
-	if err := dns.UpdateRecordsWithConfig(dnsCtx, s.cfToken, s.targetFQDN, externalIP, externalPort, s.config.DNSConfig); err != nil {
+	if err := dns.UpdateRecordsWithConfig(ctx, s.cfToken, s.targetFQDN, externalIP, externalPort, s.config.DNSConfig); err != nil {
 		return 0, "", fmt.Errorf("failed to update DNS records: %w", err)
 	}
 	s.logger.Info("DNS records updated", "fqdn", s.targetFQDN)
@@ -137,7 +136,7 @@ func (s *Server) setupDynamicPort() (int, string, error) {
 	return externalPort, listenAddr, nil
 }
 
-func (s *Server) setupStaticPort(listenAddr string) (int, string, error) {
+func (s *Server) setupStaticPort(ctx context.Context, listenAddr string) (int, string, error) {
 	// Parse specific port from listenAddr
 	_, portStr, err := net.SplitHostPort("localhost" + listenAddr)
 	if err != nil {
@@ -149,7 +148,7 @@ func (s *Server) setupStaticPort(listenAddr string) (int, string, error) {
 	}
 	
 	// Discover external IP and port via STUN using the specified port
-	if err := s.discoverAndRegister(port); err != nil {
+	if err := s.discoverAndRegister(ctx, port); err != nil {
 		return 0, "", fmt.Errorf("failed to discover and register: %w", err)
 	}
 	
@@ -175,10 +174,10 @@ func (s *Server) startBackgroundServices(ctx context.Context) {
 	go s.connectionMonitor(ctx)
 
 	// Start accept loop
-	s.startAcceptLoop()
+	s.startAcceptLoop(ctx)
 }
 
-func (s *Server) discoverAndRegister(localPort int) error {
+func (s *Server) discoverAndRegister(ctx context.Context, localPort int) error {
 	// Discover external IP and port via STUN using the same port as KCP listener
 	externalIP, externalPort, err := stun.GetIPv4FromLocalPortWithConfig(localPort, s.config.STUNConfig)
 	if err != nil {
@@ -188,7 +187,6 @@ func (s *Server) discoverAndRegister(localPort int) error {
 	s.logger.Info("discovered external IP and port", "ip", externalIP, "port", externalPort, "local_port", localPort)
 
 	// Update DNS records
-	ctx := context.Background()
 	if err := dns.UpdateRecordsWithConfig(ctx, s.cfToken, s.targetFQDN, externalIP, externalPort, s.config.DNSConfig); err != nil {
 		return fmt.Errorf("failed to update DNS records: %w", err)
 	}
@@ -197,14 +195,14 @@ func (s *Server) discoverAndRegister(localPort int) error {
 	return nil
 }
 
-func (s *Server) startAcceptLoop() {
+func (s *Server) startAcceptLoop(ctx context.Context) {
 	// Cancel any existing accept loop
 	if s.acceptLoopCancel != nil {
 		s.acceptLoopCancel()
 	}
 	
-	// Create new context for accept loop
-	s.acceptLoopCtx, s.acceptLoopCancel = context.WithCancel(context.Background())
+	// Create new context for accept loop derived from server context
+	s.acceptLoopCtx, s.acceptLoopCancel = context.WithCancel(ctx)
 	
 	// Start accept loop
 	go s.acceptLoop(s.acceptLoopCtx)
@@ -330,7 +328,7 @@ func (s *Server) connectionMonitor(ctx context.Context) {
 				}
 
 				// Restart STUN discovery and DNS registration
-				if err := s.discoverAndRegister(s.localPort); err != nil {
+				if err := s.discoverAndRegister(ctx, s.localPort); err != nil {
 					s.logger.Error("failed to restart STUN discovery", "error", err)
 				} else {
 					s.logger.Info("STUN discovery completed")
@@ -346,7 +344,7 @@ func (s *Server) connectionMonitor(ctx context.Context) {
 					s.logger.Info("KCP listener restarted", "listen_addr", listenAddr)
 					
 					// Restart accept loop
-					s.startAcceptLoop()
+					s.startAcceptLoop(ctx)
 				}
 
 				// Update last connection time to prevent immediate re-trigger

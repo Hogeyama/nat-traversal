@@ -85,17 +85,17 @@ func (c *Client) acceptLoop(ctx context.Context) {
 			continue
 		}
 
-		go c.handleConnection(conn)
+		go c.handleConnection(ctx, conn)
 	}
 }
 
-func (c *Client) handleConnection(tcpConn net.Conn) {
+func (c *Client) handleConnection(ctx context.Context, tcpConn net.Conn) {
 	defer tcpConn.Close()
 
 	c.logger.Info("new connection", "remote_addr", tcpConn.RemoteAddr())
 
 	// Resolve target FQDN to get natts IP and port
-	targetAddr, err := dns.ResolveTargetWithConfig(c.targetFQDN, c.config.DNSConfig)
+	targetAddr, err := dns.ResolveTargetWithConfig(ctx, c.targetFQDN, c.config.DNSConfig)
 	if err != nil {
 		c.logger.Error("failed to resolve target", "error", err)
 		return

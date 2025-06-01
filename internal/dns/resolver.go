@@ -1,6 +1,7 @@
 package dns
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"strconv"
@@ -9,12 +10,14 @@ import (
 
 // ResolveTarget resolves FQDN to get IP and port from TXT record with kcp-port prefix
 func ResolveTarget(fqdn string) (string, error) {
-	return ResolveTargetWithConfig(fqdn, DefaultConfig)
+	return ResolveTargetWithConfig(context.Background(), fqdn, DefaultConfig)
 }
 
-func ResolveTargetWithConfig(fqdn string, cfg Config) (string, error) {
+func ResolveTargetWithConfig(ctx context.Context, fqdn string, cfg Config) (string, error) {
+	resolver := net.DefaultResolver
+
 	// Resolve A record to get IP
-	ips, err := net.LookupIP(fqdn)
+	ips, err := resolver.LookupIPAddr(ctx, fqdn)
 	if err != nil {
 		return "", fmt.Errorf("failed to lookup IP for %s: %w", fqdn, err)
 	}
@@ -23,10 +26,10 @@ func ResolveTargetWithConfig(fqdn string, cfg Config) (string, error) {
 		return "", fmt.Errorf("no IP addresses found for %s", fqdn)
 	}
 
-	ip := ips[0]
+	ip := ips[0].IP
 
 	// Resolve TXT record to get port
-	txtRecords, err := net.LookupTXT(fqdn)
+	txtRecords, err := resolver.LookupTXT(ctx, fqdn)
 	if err != nil {
 		return "", fmt.Errorf("failed to lookup TXT records for %s: %w", fqdn, err)
 	}

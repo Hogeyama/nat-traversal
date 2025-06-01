@@ -1,6 +1,7 @@
 package nattc
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -39,9 +40,9 @@ func NewProxyClientWithConfig(cfg Config) *ProxyClient {
 }
 
 // RunProxy connects to natts and proxies stdin/stdout for SSH ProxyCommand
-func (p *ProxyClient) RunProxy() error {
+func (p *ProxyClient) RunProxy(ctx context.Context) error {
 	// Resolve target FQDN to get natts IP and port
-	targetAddr, err := dns.ResolveTargetWithConfig(p.targetFQDN, p.config.DNSConfig)
+	targetAddr, err := dns.ResolveTargetWithConfig(ctx, p.targetFQDN, p.config.DNSConfig)
 	if err != nil {
 		return fmt.Errorf("failed to resolve target: %w", err)
 	}

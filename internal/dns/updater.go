@@ -25,7 +25,7 @@ func UpdateRecordsWithConfig(ctx context.Context, apiToken, fqdn, ipv4 string, p
 		return err
 	}
 
-	zoneID, err := getZoneId(api, fqdn)
+	zoneID, err := getZoneId(ctx, api, fqdn)
 	if err != nil {
 		return err
 	}
@@ -39,7 +39,7 @@ func UpdateRecordsWithConfig(ctx context.Context, apiToken, fqdn, ipv4 string, p
 	return upsertTXTRecord(ctx, api, rc, fqdn, port, cfg)
 }
 
-func getZoneId(api *cloudflare.API, fqdn string) (string, error) {
+func getZoneId(ctx context.Context, api *cloudflare.API, fqdn string) (string, error) {
 	labels := strings.Split(fqdn, ".")
 	for i := range len(labels) - 1 {
 		zoneName := strings.Join(labels[i:], ".")

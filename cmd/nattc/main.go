@@ -48,7 +48,7 @@ func main() {
 	if *proxyMode {
 		// ProxyCommand mode: proxy stdin/stdout
 		proxyClient := nattc.NewProxyClient(*targetFQDN)
-		if err := proxyClient.RunProxy(); err != nil {
+		if err := proxyClient.RunProxy(context.Background()); err != nil {
 			log.Fatalf("Proxy failed: %v", err)
 		}
 		return

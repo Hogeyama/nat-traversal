@@ -1,6 +1,7 @@
 package nattc
 
 import (
+	"context"
 	"testing"
 )
 
@@ -20,7 +21,7 @@ func TestNewProxyClient(t *testing.T) {
 func TestRunProxyValidation(t *testing.T) {
 	client := NewProxyClient("invalid-domain-that-should-not-exist.invalid")
 	
-	err := client.RunProxy()
+	err := client.RunProxy(context.Background())
 	if err == nil {
 		t.Error("expected error for invalid target FQDN")
 	}
@@ -29,7 +30,7 @@ func TestRunProxyValidation(t *testing.T) {
 func TestRunProxyEmptyFQDN(t *testing.T) {
 	client := NewProxyClient("")
 	
-	err := client.RunProxy()
+	err := client.RunProxy(context.Background())
 	if err == nil {
 		t.Error("expected error for empty target FQDN")
 	}
