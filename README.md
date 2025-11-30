@@ -59,7 +59,7 @@ nix build .#arm64
 ```bash
 # Clone the repository
 git clone <repository-url>
-cd ddns
+cd nat-traversal
 
 # Build with Go
 go build -o natts ./cmd/natts

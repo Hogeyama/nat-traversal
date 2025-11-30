@@ -13,7 +13,7 @@ echo "Building project..."
 nix build
 
 echo "Copying nattc to testing host..."
-ssh -i "$TEST_SSH_KEY" "$TEST_USER@$TEST_HOST" rm /tmp/nattc
+ssh -i "$TEST_SSH_KEY" "$TEST_USER@$TEST_HOST" rm /tmp/nattc >/dev/null || true
 scp -i "$TEST_SSH_KEY" ./result/bin/nattc "$TEST_USER@$TEST_HOST:/tmp/nattc"
 
 # Cleanup function
