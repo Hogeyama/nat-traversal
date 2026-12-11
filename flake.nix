@@ -25,7 +25,7 @@
                   "internal/.*"
                 ];
                 subPackages = [ "cmd/nattc" "cmd/natts" ];
-                vendorHash = "sha256-Yk2gx1c/HcwQ6TgT1DX+sUgKIrcugG6gD9QWTlFZlwM=";
+                vendorHash = "sha256-5lNWOUe2iVO/QyWHv+3ur5S1p0qaZZU9h9RkwwjvJvk=";
                 proxyVendor = true;
                 env.CGO_ENABLED = 0;
               };
