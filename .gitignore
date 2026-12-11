@@ -1,5 +1,5 @@
 .env
 .gomodcache
 result
-nattc
-natts
+/nattc
+/natts

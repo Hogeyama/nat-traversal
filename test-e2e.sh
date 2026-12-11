@@ -23,17 +23,36 @@ cleanup() {
     kill $NATTS_PID 2>/dev/null || true
     wait $NATTS_PID 2>/dev/null || true
   fi
+  rm -f "${NATTS_LOG:-}"
 }
 
 # Set trap for cleanup
 trap cleanup EXIT INT TERM
 
+# What resolvers may still have cached from before this run.
+dns_before="$(dig +short A "$TARGET_FQDN" @1.1.1.1) $(dig +short TXT "$TARGET_FQDN" @1.1.1.1 | tr -d '"')"
+
 echo "Starting natts server locally..."
-./result/bin/natts --listen ":$NATTS_PORT" &
+NATTS_LOG=$(mktemp)
+./result/bin/natts --listen ":$NATTS_PORT" > >(tee "$NATTS_LOG") 2>&1 &
 NATTS_PID=$!
 
-# Wait for natts to start
-sleep 2
+# Wait until natts has registered itself in DNS.
+for _ in $(seq 30); do
+  grep -q 'DNS records updated' "$NATTS_LOG" && break
+  kill -0 "$NATTS_PID" 2>/dev/null || { echo "❌ natts exited during startup"; exit 1; }
+  sleep 1
+done
+grep -q 'DNS records updated' "$NATTS_LOG" || { echo "❌ natts did not register in DNS"; exit 1; }
+
+# If the registered address or port differs from what was published before,
+# the test host's resolver may still hand out the old one, and nattc would
+# wait forever on a dead endpoint. Let the cached records (TTL 60 s) expire.
+registered=$(grep -oE 'ip=[0-9.]+ port=[0-9]+' "$NATTS_LOG" | head -1 | sed -E 's/ip=([0-9.]+) port=([0-9]+)/\1 kcp-port=\2/')
+if [ "$registered" != "$dns_before" ]; then
+  echo "DNS changed ('$dns_before' -> '$registered'); waiting 65 s for cached records to expire..."
+  sleep 65
+fi
 
 echo "Testing SSH connection through NAT traversal..."
 RESULT=$(ssh -i "$TEST_SSH_KEY" "$TEST_USER@$TEST_HOST" \
