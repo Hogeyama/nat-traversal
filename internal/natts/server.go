@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Hogeyama/ddns-updater/internal/dns"
+	"github.com/Hogeyama/ddns-updater/internal/idleconn"
 	"github.com/Hogeyama/ddns-updater/internal/stun"
 	kcp "github.com/xtaci/kcp-go/v5"
 )
@@ -37,7 +38,7 @@ type Config struct {
 	CFToken             string
 	KCPDataShards       int
 	KCPParityShards     int
-	ConnTimeout         time.Duration
+	ConnTimeout         time.Duration // idle timeout: a session closes after this long with no traffic
 	MonitorInterval     time.Duration
 	IdleRestartInterval time.Duration
 	STUNConfig          stun.Config
@@ -249,8 +250,10 @@ func (s *Server) handleConnection(kcpConn *kcp.UDPSession) {
 
 	s.logger.Info("new connection", "remote_addr", kcpConn.RemoteAddr())
 
-	// Configure KCP session timeout
-	kcpConn.SetDeadline(time.Now().Add(s.config.ConnTimeout))
+	// Close the session once it has been idle for ConnTimeout. KCP has no
+	// liveness detection of its own, so without this a vanished peer would
+	// keep the session and its SSH connection open forever.
+	idleKCP := idleconn.New(kcpConn, s.config.ConnTimeout)
 
 	// Track connection start
 	s.connMutex.Lock()
@@ -284,12 +287,12 @@ func (s *Server) handleConnection(kcpConn *kcp.UDPSession) {
 	done := make(chan error, 2)
 
 	go func() {
-		_, err := io.Copy(sshConn, kcpConn)
+		_, err := io.Copy(sshConn, idleKCP)
 		done <- err
 	}()
 
 	go func() {
-		_, err := io.Copy(kcpConn, sshConn)
+		_, err := io.Copy(idleKCP, sshConn)
 		done <- err
 	}()
 
