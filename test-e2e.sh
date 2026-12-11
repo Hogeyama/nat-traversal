@@ -13,7 +13,10 @@ echo "Building project..."
 nix build
 
 echo "Copying nattc to testing host..."
-ssh -i "$TEST_SSH_KEY" "$TEST_USER@$TEST_HOST" rm /tmp/nattc >/dev/null || true
+# Earlier runs that hung leave their ssh and nattc behind on the test host,
+# still retrying their old endpoint. Match by process name: a pattern match
+# (-f) would also hit the remote shell running this very command.
+ssh -i "$TEST_SSH_KEY" "$TEST_USER@$TEST_HOST" 'pkill -x nattc; rm -f /tmp/nattc' >/dev/null || true
 scp -i "$TEST_SSH_KEY" ./result/bin/nattc "$TEST_USER@$TEST_HOST:/tmp/nattc"
 
 # Cleanup function
@@ -55,8 +58,10 @@ if [ "$registered" != "$dns_before" ]; then
 fi
 
 echo "Testing SSH connection through NAT traversal..."
+# timeout on the remote side too: killing the local ssh does not stop the
+# remote one, and a hung nattc would otherwise stay there.
 RESULT=$(ssh -i "$TEST_SSH_KEY" "$TEST_USER@$TEST_HOST" \
-  ssh -o ProxyCommand="'/tmp/nattc --proxy --target $TARGET_FQDN'" \
+  timeout 60 ssh -o ProxyCommand="'/tmp/nattc --proxy --target $TARGET_FQDN'" \
   "$TARGET_USER@$TARGET_FQDN" \
   echo OK)
 
