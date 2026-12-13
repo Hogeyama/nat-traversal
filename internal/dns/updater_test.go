@@ -2,7 +2,6 @@ package dns
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"testing"
 )
@@ -31,7 +30,7 @@ func TestGetZoneIdValidation(t *testing.T) {
 				t.Skip("skipping empty FQDN test - requires valid API")
 				return
 			}
-			
+
 			t.Logf("Testing with nil API should cause error")
 		})
 	}
@@ -100,41 +99,4 @@ func TestUpdateRecordsValidation(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestTXTRecordFormatting(t *testing.T) {
-	testCases := []struct {
-		name     string
-		port     int
-		expected string
-	}{
-		{
-			name:     "standard port",
-			port:     8080,
-			expected: "\"kcp-port=8080\"",
-		},
-		{
-			name:     "low port",
-			port:     22,
-			expected: "\"kcp-port=22\"",
-		},
-		{
-			name:     "high port",
-			port:     65535,
-			expected: "\"kcp-port=65535\"",
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			content := formatTXTContent(tc.port)
-			if content != tc.expected {
-				t.Errorf("expected %s, got %s", tc.expected, content)
-			}
-		})
-	}
-}
-
-func formatTXTContent(port int) string {
-	return fmt.Sprintf("\"kcp-port=%d\"", port)
 }

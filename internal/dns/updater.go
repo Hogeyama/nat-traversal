@@ -11,19 +11,13 @@ import (
 // allows: clients keep using an old address for this long.
 const recordTTL = 60
 
-type Config struct {
-	TXTRecordPrefix string
-}
+// portPrefix marks the TXT record that holds the port. The Android app looks
+// for it.
+const portPrefix = "wg-port="
 
-var DefaultConfig = Config{
-	TXTRecordPrefix: "kcp-port",
-}
-
+// UpdateRecords points the A and TXT records of fqdn at a public address,
+// creating them if needed.
 func UpdateRecords(ctx context.Context, apiToken, fqdn, ipv4 string, port int) error {
-	return UpdateRecordsWithConfig(ctx, apiToken, fqdn, ipv4, port, DefaultConfig)
-}
-
-func UpdateRecordsWithConfig(ctx context.Context, apiToken, fqdn, ipv4 string, port int, cfg Config) error {
 	api, err := cloudflare.NewWithAPIToken(apiToken)
 	if err != nil {
 		return err
@@ -40,7 +34,7 @@ func UpdateRecordsWithConfig(ctx context.Context, apiToken, fqdn, ipv4 string, p
 		return err
 	}
 
-	return upsertTXTRecord(ctx, api, rc, fqdn, port, cfg)
+	return upsertTXTRecord(ctx, api, rc, fqdn, port)
 }
 
 func getZoneId(ctx context.Context, api *cloudflare.API, fqdn string) (string, error) {
@@ -106,8 +100,8 @@ func upsertIPv4Record(ctx context.Context, api *cloudflare.API, rc *cloudflare.R
 	return nil
 }
 
-func upsertTXTRecord(ctx context.Context, api *cloudflare.API, rc *cloudflare.ResourceContainer, fqdn string, port int, cfg Config) error {
-	content := fmt.Sprintf("%s=%d", cfg.TXTRecordPrefix, port)
+func upsertTXTRecord(ctx context.Context, api *cloudflare.API, rc *cloudflare.ResourceContainer, fqdn string, port int) error {
+	content := fmt.Sprintf("%s%d", portPrefix, port)
 	txtRecordID, err := getRecordId(ctx, api, rc, "TXT", fqdn)
 	if err != nil {
 		// Record doesn't exist, create it

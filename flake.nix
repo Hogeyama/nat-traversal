@@ -1,5 +1,5 @@
 {
-  description = "Update DNDS record";
+  description = "Reach WireGuard at home through a full-cone NAT";
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixpkgs-unstable";
@@ -24,8 +24,8 @@
                   "internal"
                   "internal/.*"
                 ];
-                subPackages = [ "cmd/nattc" "cmd/natts" ];
-                vendorHash = "sha256-5lNWOUe2iVO/QyWHv+3ur5S1p0qaZZU9h9RkwwjvJvk=";
+                subPackages = [ "cmd/natts" ];
+                vendorHash = "sha256-gzl3wKpAFrrpWX4Tq6I/8aIxZ4z/O1Z2Dhc5As1yy6U=";
                 proxyVendor = true;
                 env.CGO_ENABLED = 0;
               };

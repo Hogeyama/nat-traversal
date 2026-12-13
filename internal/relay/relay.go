@@ -1,9 +1,9 @@
 // Package relay lets WireGuard be reached through a full-cone NAT.
 //
 // One UDP socket both asks a STUN server for its public address and receives
-// the packets sent to that address, which it passes on to WireGuard. Unlike
-// package natts it adds no protocol of its own: WireGuard encrypts and
-// authenticates, and stays silent towards strangers.
+// the packets sent to that address, which it passes on to WireGuard. It adds
+// no protocol of its own: WireGuard encrypts and authenticates, and stays
+// silent towards strangers.
 package relay
 
 import (
@@ -45,6 +45,8 @@ type Config struct {
 
 func NewDefaultConfig() Config {
 	return Config{
+		Target:            "127.0.0.1:51820",
+		STUNServer:        "stunserver2025.stunprotocol.org:3478",
 		KeepaliveInterval: 25 * time.Second,
 		RetryInterval:     30 * time.Second,
 		SessionTimeout:    5 * time.Minute,

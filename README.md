@@ -27,11 +27,11 @@ nix build .#arm64  # for a Raspberry Pi
 
 ```bash
 export CF_API_TOKEN=... TARGET_FQDN=wg.example.com
-natts --udp-target 127.0.0.1:51820
+natts
 ```
 
-natts listens on UDP port 30000 unless `--listen` says otherwise. The firewall
-has to let it in.
+natts listens on UDP port 30000, which the firewall has to let in, and expects
+WireGuard on 127.0.0.1:51820. `natts --help` lists the options to change that.
 
 If the default route does not lead to the NAT, for instance because it leads
 into a VPN, name the interface that does: `--interface wlan0` (Linux only).
