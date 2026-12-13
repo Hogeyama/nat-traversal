@@ -1,0 +1,29 @@
+# Render: d2 --layout=tala --pad 20 wireguard-relay.d2 wireguard-relay.svg
+vars: {
+  d2-config: {
+    layout-engine: tala
+  }
+}
+direction: down
+
+app: Android app
+dns: DNS (Cloudflare)
+stun: STUN server
+nat: ISP NAT (full cone)
+home: Home LAN {
+  pi: Raspberry Pi {
+    natts: natts
+    wg: WireGuard
+    page: Wake page
+  }
+  pc: PC
+}
+
+home.pi.natts -> stun: 1 ask
+home.pi.natts -> dns: 2 publish
+app -> dns: 3 look up
+app -> nat: 4 connect
+nat -> home.pi.natts: 5 forward
+home.pi.natts -> home.pi.wg: 6 relay
+home.pi.wg -> home.pi.page: 7 HTTP
+home.pi.page -> home.pc: 8 wake

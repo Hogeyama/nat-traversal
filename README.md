@@ -140,6 +140,20 @@ ssh -o ProxyCommand='./nattc --proxy --target mypc.example.com' \
 With `--udp-target`, natts relays UDP to WireGuard instead of serving SSH over
 KCP. It registers its public port as `wg-port=<port>` in the TXT record.
 
+![How the Android app reaches WireGuard through natts](docs/wireguard-relay.svg)
+
+1. natts asks a STUN server for its public address and port, every 25 seconds.
+   This also keeps the NAT mapping open.
+2. When they change, it writes them to the A and TXT records.
+3. The app looks them up when connecting, and again if WireGuard falls silent.
+4. The app sends WireGuard packets to that address.
+5. The NAT forwards them to natts. The mapping belongs to the socket that asked
+   in step 1, so natts listens on that same socket.
+6. natts passes them on to WireGuard on the same host. It cannot read them:
+   they are encrypted between the app and WireGuard.
+7. Inside the tunnel, the app talks to the wake page.
+8. The wake page powers the PC on.
+
 ```bash
 CF_API_TOKEN=your_token TARGET_FQDN=wg.example.com \
   ./natts --udp-target 127.0.0.1:51820 --listen :30000
