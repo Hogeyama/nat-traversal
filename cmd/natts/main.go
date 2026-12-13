@@ -6,11 +6,15 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"net/netip"
 	"os"
 	"os/signal"
 	"syscall"
 
+	"github.com/Hogeyama/ddns-updater/internal/dns"
 	"github.com/Hogeyama/ddns-updater/internal/natts"
+	"github.com/Hogeyama/ddns-updater/internal/relay"
+	"github.com/Hogeyama/ddns-updater/internal/stun"
 )
 
 func main() {
@@ -19,6 +23,9 @@ func main() {
 		listenAddr = flag.String("listen", ":30000", "Address to listen on (e.g., :03000)")
 		targetFQDN = flag.String("target-fqdn", "", "FQDN to register in DNS")
 		cfToken    = flag.String("cf-token", "", "Cloudflare API token")
+		udpTarget  = flag.String("udp-target", "", "Relay UDP to this WireGuard address instead of SSH")
+		stunServer = flag.String("stun-server", stun.DefaultConfig.STUNServer, "STUN server for --udp-target")
+		iface      = flag.String("interface", "", "Network interface towards the NAT for --udp-target")
 	)
 	// Custom usage function
 	flag.Usage = func() {
@@ -31,6 +38,12 @@ func main() {
 		fmt.Fprintf(os.Stderr, "    \tSSH server to proxy to (default \"127.0.0.1:22\")\n")
 		fmt.Fprintf(os.Stderr, "  --target-fqdn string\n")
 		fmt.Fprintf(os.Stderr, "    \tFQDN to register in DNS\n")
+		fmt.Fprintf(os.Stderr, "  --udp-target string\n")
+		fmt.Fprintf(os.Stderr, "    \tRelay UDP to this WireGuard address instead of SSH (e.g., 127.0.0.1:51820)\n")
+		fmt.Fprintf(os.Stderr, "  --stun-server string\n")
+		fmt.Fprintf(os.Stderr, "    \tSTUN server for --udp-target (default \"%s\")\n", stun.DefaultConfig.STUNServer)
+		fmt.Fprintf(os.Stderr, "  --interface string\n")
+		fmt.Fprintf(os.Stderr, "    \tNetwork interface towards the NAT for --udp-target, if the default route is not\n")
 	}
 	flag.Parse()
 
@@ -53,6 +66,13 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	}))
+
+	if *udpTarget != "" {
+		if err := relayUDP(logger, *listenAddr, *udpTarget, *stunServer, *iface, *targetFQDN, *cfToken); err != nil {
+			log.Fatalf("Relay failed: %v", err)
+		}
+		return
+	}
 
 	// Create server with default configuration
 	config := natts.NewDefaultConfig()
@@ -96,4 +116,27 @@ func main() {
 	}
 
 	logger.Info("server stopped")
+}
+
+// relayUDP runs natts in front of WireGuard until a signal arrives.
+func relayUDP(logger *slog.Logger, listenAddr, target, stunServer, iface, fqdn, token string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	// A prefix of its own, so that nattc never mistakes this for a KCP port.
+	records := dns.Config{TXTRecordPrefix: "wg-port"}
+	cfg := relay.NewDefaultConfig()
+	cfg.Target = target
+	cfg.STUNServer = stunServer
+	cfg.Interface = iface
+	cfg.Logger = logger
+	cfg.Publish = func(ctx context.Context, addr netip.AddrPort) error {
+		return dns.UpdateRecordsWithConfig(ctx, token, fqdn, addr.Addr().String(), int(addr.Port()), records)
+	}
+	r, err := relay.New(cfg, listenAddr)
+	if err != nil {
+		return err
+	}
+	logger.Info("relaying UDP", "listen_addr", listenAddr, "target", target, "fqdn", fqdn)
+	return r.Run(ctx)
 }
