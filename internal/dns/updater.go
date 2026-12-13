@@ -7,6 +7,10 @@ import (
 	"strings"
 )
 
+// recordTTL is the TTL of new records in seconds, the shortest Cloudflare
+// allows: clients keep using an old address for this long.
+const recordTTL = 60
+
 type Config struct {
 	TXTRecordPrefix string
 }
@@ -78,6 +82,7 @@ func upsertIPv4Record(ctx context.Context, api *cloudflare.API, rc *cloudflare.R
 			Type:    "A",
 			Name:    fqdn,
 			Content: newIPv4,
+			TTL:     recordTTL,
 		}
 		_, err := api.CreateDNSRecord(ctx, rc, params)
 		if err != nil {
@@ -110,6 +115,7 @@ func upsertTXTRecord(ctx context.Context, api *cloudflare.API, rc *cloudflare.Re
 			Type:    "TXT",
 			Name:    fqdn,
 			Content: content,
+			TTL:     recordTTL,
 		}
 		_, err := api.CreateDNSRecord(ctx, rc, params)
 		if err != nil {
