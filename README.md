@@ -65,6 +65,3 @@ home network.
 nix develop .#android
 cd android && gradle :app:assembleRelease
 ```
-
-The first build creates a signing key in `android/.android/`, which git ignores.
-Keep it: Android only updates an app that is signed with the same key.
