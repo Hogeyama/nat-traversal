@@ -1,0 +1,26 @@
+// All of the app's code, as a plain JVM library: the Android Gradle plugin
+// has no Scala support, but it accepts a jar.
+plugins { id 'scala' }
+
+configurations { aar { transitive = false } }
+
+def sdk = System.getenv('ANDROID_HOME') ?: { throw new GradleException('run in: nix develop .#android') }()
+def wireguard = tasks.register('wireguardJar', Copy) {
+    from { zipTree(configurations.aar.singleFile) }
+    include 'classes.jar'
+    into layout.buildDirectory.dir('wireguard')
+}
+
+dependencies {
+    implementation 'org.scala-lang:scala3-library_3:3.3.9'
+    compileOnly files("$sdk/platforms/android-36/android.jar")
+    compileOnly files(wireguard.map { new File(it.destinationDir, 'classes.jar') }) { builtBy wireguard }
+    compileOnly 'androidx.annotation:annotation-jvm:1.9.1'
+    aar 'com.wireguard.android:tunnel:1.0.20260102@aar'
+    testImplementation 'junit:junit:4.13.2'
+}
+
+java { sourceCompatibility = targetCompatibility = JavaVersion.VERSION_17 }
+tasks.withType(ScalaCompile).configureEach {
+    scalaCompileOptions.additionalParameters = ['-feature', '-Wunused:all']
+}

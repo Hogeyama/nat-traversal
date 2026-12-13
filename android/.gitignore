@@ -1,0 +1,4 @@
+.android/
+.gradle/
+.kotlin/
+build/

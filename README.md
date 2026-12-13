@@ -135,6 +135,31 @@ ssh -o ProxyCommand='./nattc --proxy --target mypc.example.com' \
 # Then simply: ssh mypc
 ```
 
+## WireGuard relay
+
+With `--udp-target`, natts relays UDP to WireGuard instead of serving SSH over
+KCP. It registers its public port as `wg-port=<port>` in the TXT record.
+
+```bash
+CF_API_TOKEN=your_token TARGET_FQDN=wg.example.com \
+  ./natts --udp-target 127.0.0.1:51820 --listen :30000
+```
+
+Add `--interface wlan0` if the default route does not lead to the NAT. This
+mode runs on Linux only.
+
+`android/` holds an Android app, written in Scala, that connects to it. The
+app reads the address and port from DNS, and follows them when they change.
+It also drives the wake page in my NixOS configuration.
+
+```bash
+nix develop .#android
+cd android && gradle :scala:test :app:assembleRelease
+```
+
+The signing key is created in `android/.android/`, outside git. Without it, an
+installed app cannot be updated, only replaced.
+
 ## Important: SSH KeepAlive Configuration
 
 **KeepAlive settings are essential** because natts uses a 5-minute connection timeout. Without KeepAlive, idle SSH sessions will be disconnected after 5 minutes.

@@ -32,6 +32,27 @@
             })
           ];
         };
+        # For android/. The SDK is unfree, so it stays out of pkgs.
+        androidPkgs = import nixpkgs {
+          inherit system;
+          config = { allowUnfree = true; android_sdk.accept_license = true; };
+        };
+        androidSdk = (androidPkgs.androidenv.composeAndroidPackages {
+          platformVersions = [ "36" ];
+          buildToolsVersions = [ "37.0.0" ];
+        }).androidsdk;
+        androidShell = androidPkgs.mkShell {
+          packages = [ androidSdk androidPkgs.gradle_9 androidPkgs.jdk17 ];
+          JAVA_HOME = androidPkgs.jdk17.home;
+          ANDROID_HOME = "${androidSdk}/libexec/android-sdk";
+          # Gradle's own aapt2 is not built for NixOS.
+          GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${androidSdk}/libexec/android-sdk/build-tools/37.0.0/aapt2";
+          shellHook = ''
+            # Holds the signing key: an update must be signed with the same one.
+            export ANDROID_USER_HOME="$(git rev-parse --show-toplevel)/android/.android"
+            mkdir -p "$ANDROID_USER_HOME"
+          '';
+        };
         shell = pkgs.mkShell {
           packages = [
             pkgs.go
@@ -50,6 +71,7 @@
           arm64 = pkgs.pkgsCross.aarch64-multiplatform.natt;
         };
         devShells.default = shell;
+        devShells.android = androidShell;
       }
     );
 }

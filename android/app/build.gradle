@@ -1,0 +1,38 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace = 'natts.app'
+    compileSdk = 36
+    buildToolsVersion = '37.0.0'
+    defaultConfig {
+        applicationId = 'io.github.hogeyama.natts'
+        minSdk = 29 // android.net.DnsResolver
+        targetSdk = 36
+        versionCode = 1
+        versionName = '0.1'
+        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+    }
+    compileOptions {
+        sourceCompatibility = targetCompatibility = JavaVersion.VERSION_17
+        coreLibraryDesugaringEnabled = true // the WireGuard library needs it
+    }
+    buildTypes {
+        release {
+            minifyEnabled = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard.pro'
+            // Only ever sideloaded; the key lives in android/.android.
+            signingConfig = signingConfigs.debug
+        }
+    }
+    packaging {
+        resources.excludes += ['**/*.tasty', 'library.properties', 'rootdoc.txt', 'META-INF/**']
+        // Command-line tools for rooted phones.
+        jniLibs.excludes += ['**/libwg.so', '**/libwg-quick.so']
+    }
+}
+
+dependencies {
+    implementation project(':scala')
+    implementation 'com.wireguard.android:tunnel:1.0.20260102'
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
+}
