@@ -61,6 +61,25 @@ func echo(t *testing.T) string {
 	return c.LocalAddr().String()
 }
 
+// picky answers only packets that end in 'y', as WireGuard answers only peers
+// it knows.
+func picky(t *testing.T) string {
+	c := listen(t)
+	go func() {
+		buf := make([]byte, 65535)
+		for {
+			n, from, err := c.ReadFromUDP(buf)
+			if err != nil {
+				return
+			}
+			if n > 0 && buf[n-1] == 'y' {
+				c.WriteToUDP(buf[:n], from)
+			}
+		}
+	}()
+	return c.LocalAddr().String()
+}
+
 func start(t *testing.T, change func(*Config)) *Relay {
 	t.Helper()
 	cfg := NewDefaultConfig()
@@ -143,6 +162,48 @@ func TestExpiresSessions(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if exchange(t, c, r, []byte{4, 0, 0, 0}) != nil {
 		t.Error("the session is still open")
+	}
+}
+
+func TestStrangersCannotKeepSessionsOpen(t *testing.T) {
+	r := start(t, func(c *Config) { c.Target, c.ProbeTimeout = picky(t), 50*time.Millisecond })
+	c := listen(t)
+	// Opens a session, then keeps sending on it for longer than ProbeTimeout.
+	for i := range 30 {
+		packet := []byte{4, 0, 0, 0}
+		if i == 0 {
+			packet = initiation('n')
+		}
+		if _, err := c.WriteToUDPAddrPort(packet, r.LocalAddr()); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.sessions) != 0 {
+		t.Error("the stranger's session is still open")
+	}
+}
+
+func TestStrangersGiveWayToNewPeers(t *testing.T) {
+	r := start(t, func(c *Config) { c.Target, c.MaxSessions = picky(t), 2 })
+	peer := listen(t)
+	if exchange(t, peer, r, initiation('y')) == nil {
+		t.Fatal("no answer")
+	}
+	if exchange(t, listen(t), r, initiation('n')) != nil {
+		t.Fatal("the stranger was answered")
+	}
+	if exchange(t, listen(t), r, initiation('y')) == nil {
+		t.Error("a stranger's session kept a peer out")
+	}
+	// Both sessions are answered now, so neither may be evicted.
+	if exchange(t, listen(t), r, initiation('y')) != nil {
+		t.Error("a session over the limit was accepted")
+	}
+	if exchange(t, peer, r, []byte{4, 0, 0, 'y'}) == nil {
+		t.Error("an answered session was evicted")
 	}
 }
 

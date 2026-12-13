@@ -36,7 +36,8 @@ type Config struct {
 	KeepaliveInterval time.Duration
 	RetryInterval     time.Duration
 	// A session that WireGuard has answered ends after SessionTimeout
-	// without packets; one it has not answered, after ProbeTimeout.
+	// without packets; one it has not answered, ProbeTimeout after it was
+	// opened, or earlier if a new peer needs its place.
 	SessionTimeout time.Duration
 	ProbeTimeout   time.Duration
 	MaxSessions    int
@@ -58,7 +59,7 @@ func NewDefaultConfig() Config {
 
 type session struct {
 	conn     *net.UDPConn // connected to the target
-	lastUsed time.Time
+	lastUsed time.Time    // when it was opened, until answered
 	answered bool
 }
 
@@ -157,10 +158,17 @@ func (r *Relay) session(from netip.AddrPort, packet []byte) *session {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if s, ok := r.sessions[from]; ok {
-		s.lastUsed = time.Now()
+		// Anybody can send packets. Only WireGuard's answer shows that they
+		// come from a peer, so until then they do not prolong the session.
+		if s.answered {
+			s.lastUsed = time.Now()
+		}
 		return s
 	}
-	if len(packet) != 148 || packet[0] != 1 || len(r.sessions) >= r.cfg.MaxSessions {
+	if len(packet) != 148 || packet[0] != 1 {
+		return nil
+	}
+	if len(r.sessions) >= r.cfg.MaxSessions && !r.evict() {
 		return nil
 	}
 	conn, err := net.DialUDP("udp4", nil, r.target)
@@ -172,6 +180,25 @@ func (r *Relay) session(from netip.AddrPort, packet []byte) *session {
 	r.sessions[from] = s
 	go r.reply(from, s)
 	return s
+}
+
+// evict ends the oldest session that WireGuard has not answered, and reports
+// whether there was one. WireGuard answers a peer at once, so the oldest is the
+// least likely to be a peer's. The caller holds r.mu.
+func (r *Relay) evict() bool {
+	var oldest netip.AddrPort
+	var found *session
+	for peer, s := range r.sessions {
+		if !s.answered && (found == nil || s.lastUsed.Before(found.lastUsed)) {
+			oldest, found = peer, s
+		}
+	}
+	if found == nil {
+		return false
+	}
+	found.conn.Close()
+	delete(r.sessions, oldest)
+	return true
 }
 
 // reply passes WireGuard's packets back to the peer until the session ends.
