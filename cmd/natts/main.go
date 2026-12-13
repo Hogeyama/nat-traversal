@@ -3,12 +3,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"log/slog"
 	"net/netip"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/Hogeyama/ddns-updater/internal/dns"
@@ -24,10 +27,9 @@ func main() {
 	fqdn := flag.String("target-fqdn", os.Getenv("TARGET_FQDN"), "DNS `name` to register, or TARGET_FQDN in the environment")
 	flag.Parse()
 
-	// Not a flag: those show up in the process list.
-	token := os.Getenv("CF_API_TOKEN")
-	if token == "" {
-		log.Fatal("CF_API_TOKEN, a Cloudflare API token, must be in the environment")
+	token, err := apiToken()
+	if err != nil {
+		log.Fatal(err)
 	}
 	if *fqdn == "" {
 		log.Fatal("--target-fqdn or TARGET_FQDN is required")
@@ -49,4 +51,27 @@ func main() {
 	if err := r.Run(ctx); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// apiToken returns the Cloudflare API token. There is no flag for it, because
+// flags show up in the process list.
+func apiToken() (string, error) {
+	token, file := os.Getenv("CF_API_TOKEN"), os.Getenv("CF_API_TOKEN_FILE")
+	switch {
+	case token != "" && file != "":
+		return "", errors.New("set only one of CF_API_TOKEN and CF_API_TOKEN_FILE")
+	case token != "":
+		return token, nil
+	case file == "":
+		return "", errors.New("CF_API_TOKEN_FILE or CF_API_TOKEN must hold a Cloudflare API token")
+	}
+	content, err := os.ReadFile(file)
+	if err != nil {
+		return "", fmt.Errorf("failed to read CF_API_TOKEN_FILE: %w", err)
+	}
+	token = strings.TrimSpace(string(content))
+	if token == "" {
+		return "", fmt.Errorf("CF_API_TOKEN_FILE: %s is empty", file)
+	}
+	return token, nil
 }

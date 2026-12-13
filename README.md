@@ -33,6 +33,9 @@ natts
 natts listens on UDP port 30000, which the firewall has to let in, and expects
 WireGuard on 127.0.0.1:51820. `natts --help` lists the options to change that.
 
+A service should keep the token in a file instead, and name it in
+`CF_API_TOKEN_FILE`.
+
 If the default route does not lead to the NAT, for instance because it leads
 into a VPN, name the interface that does: `--interface wlan0` (Linux only).
 
