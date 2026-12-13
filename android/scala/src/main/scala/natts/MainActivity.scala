@@ -2,6 +2,7 @@ package natts
 
 import android.app.{Activity, AlertDialog}
 import android.content.Intent
+import android.graphics.Typeface
 import android.net.{Uri, VpnService}
 import android.os.{Bundle, Handler, Looper}
 import android.text.{InputFilter, InputType}
@@ -17,14 +18,15 @@ final class MainActivity extends Activity:
   private def app = getApplication.asInstanceOf[App]
 
   // Filled by build(), before anything can use them.
-  private var tunnelText, pcText, listNote, message: TextView = null
-  private var connectButton, wakeButton, startButton, openButton: Button = null
+  private var tunnelText, pcText, listNote, message, versionText: TextView = null
+  private var connectButton, wakeButton, startButton, openButton, updateButton: Button = null
   private var pcSection, readySection, list: LinearLayout = null
   private var dir: Spinner = null
   private var code: EditText = null
 
   private var visible, ready, asking, listing, starting = false
-  private var wokenAt, listedAt = 0L
+  private var wokenAt, listedAt, checkedAt = 0L
+  private var offered: Option[Long] = None
   private var misses = 0
   private var stopping = Set.empty[String]
 
@@ -36,6 +38,7 @@ final class MainActivity extends Activity:
   override def onStart(): Unit =
     super.onStart()
     visible = true
+    checkedAt = 0
     tick()
 
   override def onStop(): Unit =
@@ -62,7 +65,18 @@ final class MainActivity extends Activity:
     view.setText(text)
     view.setTextSize(size.toFloat)
     view.setPadding(0, dp(6), 0, dp(6))
+    view.setTextColor(textColor)
     view
+
+  private def heading(text: String, size: Int): TextView =
+    val view = label(text, size)
+    view.setTypeface(Typeface.DEFAULT_BOLD)
+    view.setPadding(0, dp(18), 0, dp(4))
+    view
+
+  private def textColor =
+    val style = obtainStyledAttributes(Array(android.R.attr.textColorPrimary))
+    try style.getColorStateList(0) finally style.recycle()
 
   private def button(text: String)(onClick: => Unit): Button =
     val view = Button(this)
@@ -74,7 +88,16 @@ final class MainActivity extends Activity:
   private def show(view: View, shown: Boolean): Unit =
     view.setVisibility(if shown then View.VISIBLE else View.GONE)
 
+  /** Sets a text that takes no room while it is empty. */
+  private def set(view: TextView, text: String): Unit =
+    view.setText(text)
+    show(view, text.nonEmpty)
+  private def say(text: String): Unit = set(message, text)
+  private def note(text: String): Unit = set(listNote, text)
+
   private def build(): View =
+    updateButton = button("")(update())
+    versionText = label(getPackageManager.getPackageInfo(getPackageName, 0).versionName, 12)
     tunnelText = label("")
     connectButton = button("接続")(toggle())
     pcText = label("PC: 確認中")
@@ -92,16 +115,18 @@ final class MainActivity extends Activity:
     openButton = button("Claude を開く")(())
     show(openButton, false)
     readySection = column(
-      label("起動中の Remote Control", 18), listNote, list,
-      label("Remote Control を起動", 18), dir, code, startButton,
+      heading("起動中の Remote Control", 18), listNote, list,
+      heading("Remote Control を起動", 18), dir, code, startButton,
     )
-    pcSection = column(label("PC", 20), pcText, wakeButton, readySection, message, openButton)
+    pcSection = column(heading("PC", 20), pcText, wakeButton, readySection)
 
     val page = column(
-      label("トンネル", 20), tunnelText, connectButton,
+      heading("トンネル", 20), tunnelText, connectButton,
       button("設定")(editSettings()),
-      pcSection,
+      pcSection, message, openButton, updateButton, versionText,
     )
+    show(message, false)
+    show(updateButton, false)
     page.setPadding(dp(20), dp(16), dp(20), dp(24))
     val scroll = ScrollView(this)
     scroll.setFitsSystemWindows(true)
@@ -124,7 +149,7 @@ final class MainActivity extends Activity:
   override def onActivityResult(request: Int, result: Int, data: Intent): Unit =
     if request == ConsentRequest then
       if result == Activity.RESULT_OK then app.vpn.connect()
-      else message.setText("VPN の使用が許可されませんでした")
+      else say("VPN の使用が許可されませんでした")
 
   private def editSettings(): Unit =
     val name = EditText(this)
@@ -157,7 +182,7 @@ final class MainActivity extends Activity:
           case Success(_) =>
             app.settings.save(host, config.getText.toString)
             dialog.dismiss()
-            if app.vpn.state != VpnState.Off then message.setText("設定は次の接続から使います")
+            if app.vpn.state != VpnState.Off then say("設定は次の接続から使います")
       }
     }
     dialog.show()
@@ -189,6 +214,7 @@ final class MainActivity extends Activity:
         if ready && System.currentTimeMillis - listedAt > 15_000 then refresh()
         render()
       }
+      if System.currentTimeMillis - checkedAt > 600_000 then checkForUpdate()
     ui.postDelayed(() => tick(), 3000)
 
   private def connected = app.vpn.state match
@@ -219,12 +245,37 @@ final class MainActivity extends Activity:
     wakeButton.setEnabled(!waking)
     show(readySection, ready)
     startButton.setEnabled(!starting)
+    show(updateButton, connected && offered.isDefined)
+    updateButton.setText(if app.updating then "更新しています…" else "アプリを更新")
+    updateButton.setEnabled(!app.updating)
+    for why <- app.updateError do
+      app.updateError = None
+      say(why)
+
+  private def checkForUpdate(): Unit =
+    checkedAt = System.currentTimeMillis
+    // Failing is fine: the status above already tells when the Pi is away.
+    ask(Pc.appVersion()) { result =>
+      offered = result.toOption.flatten.filter(_ > Updater.installed(this))
+      render()
+    }
+
+  private def update(): Unit =
+    app.updating = true
+    say("")
+    render()
+    val application = app
+    // On the application's behalf, so that leaving the screen does not matter.
+    background.execute { () =>
+      for e <- Try(Updater.install(application)).failed do
+        application.getMainExecutor.execute(() => application.updateEnded(Some(s"更新できませんでした: ${reason(e)}")))
+    }
 
   private def wake(): Unit =
-    message.setText("")
+    say("")
     ask(Pc.wake()) {
       case Success(_) => wokenAt = System.currentTimeMillis; render()
-      case Failure(e) => message.setText(reason(e))
+      case Failure(e) => say(reason(e))
     }
 
   private def refresh(): Unit = if !listing then
@@ -235,9 +286,9 @@ final class MainActivity extends Activity:
       list.removeAllViews()
       result match
         case Success(running) =>
-          listNote.setText(if running.isEmpty then "ありません" else "")
+          note(if running.isEmpty then "ありません" else "")
           running.foreach(s => list.addView(row(s)))
-        case Failure(e) => listNote.setText(s"一覧を取得できません: ${reason(e)}")
+        case Failure(e) => note(s"一覧を取得できません: ${reason(e)}")
     }
 
   private def row(service: Service): View =
@@ -262,7 +313,7 @@ final class MainActivity extends Activity:
     stopping += name
     ask(Pc.stop(name)) { result =>
       stopping -= name
-      message.setText(result.fold(reason, _ => s"$name を終了しました。"))
+      say(result.fold(reason, _ => s"$name を終了しました。"))
       if result.isSuccess then show(openButton, false)
       refresh()
     }
@@ -274,17 +325,17 @@ final class MainActivity extends Activity:
     else
       code.setText("")
       show(openButton, false)
-      message.setText("起動しています…")
+      say("起動しています…")
       starting = true
       render()
       ask(Pc.start(dir.getSelectedItem.toString, digits)) { result =>
         starting = false
         result match
           case Success(url) =>
-            message.setText("起動しました。2 時間使わないと自動で終了します。")
+            say("起動しました。2 時間使わないと自動で終了します。")
             openButton.setOnClickListener(_ => startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))))
             show(openButton, true)
-          case Failure(e) => message.setText(reason(e))
+          case Failure(e) => say(reason(e))
         render()
         refresh()
       }

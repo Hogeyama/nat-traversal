@@ -8,8 +8,9 @@ android {
         applicationId = 'io.github.hogeyama.natts'
         minSdk = 29 // android.net.DnsResolver
         targetSdk = 36
-        versionCode = 1
-        versionName = '0.1'
+        // publish.sh sets both; the app offers whatever has a higher code.
+        versionCode = (findProperty('appVersionCode') ?: '1') as int
+        versionName = findProperty('appVersionName') ?: 'dev'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
     }
     compileOptions {

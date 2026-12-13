@@ -1,6 +1,6 @@
 package natts
 
-import java.io.IOException
+import java.io.{IOException, OutputStream}
 import java.net.{HttpURLConnection, URI}
 import java.nio.charset.StandardCharsets.UTF_8
 import org.json.{JSONException, JSONObject}
@@ -39,11 +39,29 @@ object Pc:
     if url.startsWith("https://claude.ai/code") then url
     else throw IOException("想定外の URL が返りました")
 
-  private def call(path: String, body: Option[JSONObject], seconds: Int): JSONObject =
-    val c = URI(Base + path).toURL.openConnection().asInstanceOf[HttpURLConnection]
+  /** The version code of the app on the Pi, if there is one. */
+  def appVersion(): Option[Long] =
+    val reply = call("/app", None, 10)
+    if reply.isNull("version") then None else Some(reply.getLong("version"))
+
+  def download(out: OutputStream): Unit =
+    val c = open("/natts.apk", 30)
     try
-      c.setConnectTimeout(5000)
-      c.setReadTimeout(seconds * 1000)
+      if c.getResponseCode != 200 then throw Refused(s"アプリを取得できません (HTTP ${c.getResponseCode})")
+      val in = c.getInputStream
+      val buffer = new Array[Byte](1 << 16)
+      Iterator.continually(in.read(buffer)).takeWhile(_ >= 0).foreach(out.write(buffer, 0, _))
+    finally c.disconnect()
+
+  private def open(path: String, seconds: Int): HttpURLConnection =
+    val c = URI(Base + path).toURL.openConnection().asInstanceOf[HttpURLConnection]
+    c.setConnectTimeout(5000)
+    c.setReadTimeout(seconds * 1000)
+    c
+
+  private def call(path: String, body: Option[JSONObject], seconds: Int): JSONObject =
+    val c = open(path, seconds)
+    try
       for json <- body do
         c.setRequestMethod("POST")
         // The page refuses a POST without its own origin.
