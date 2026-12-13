@@ -1,4 +1,4 @@
-module github.com/Hogeyama/ddns-updater
+module github.com/Hogeyama/nat-traversal
 
 go 1.26.0
 
@@ -19,5 +19,3 @@ require (
 	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/time v0.14.0 // indirect
 )
-
-replace github.com/Hogeyama/ddns-updater => .

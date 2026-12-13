@@ -14,8 +14,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/Hogeyama/ddns-updater/internal/dns"
-	"github.com/Hogeyama/ddns-updater/internal/relay"
+	"github.com/Hogeyama/nat-traversal/internal/dns"
+	"github.com/Hogeyama/nat-traversal/internal/relay"
 )
 
 func main() {
