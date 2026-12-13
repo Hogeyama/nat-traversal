@@ -25,7 +25,7 @@ type Config struct {
 	STUNServer string
 	// Interface, if set, is the only one the public socket uses, whatever
 	// the routing table says. The host's default route may lead elsewhere
-	// than to the NAT, for instance into a VPN.
+	// than to the NAT, for instance into a VPN. Linux only.
 	Interface string
 	// Publish announces a new public address. It is called again after
 	// RetryInterval if it fails.
@@ -82,7 +82,7 @@ func New(cfg Config, listenAddr string) (*Relay, error) {
 		lc.Control = func(_, _ string, c syscall.RawConn) error {
 			var bindErr error
 			err := c.Control(func(fd uintptr) {
-				bindErr = syscall.BindToDevice(int(fd), cfg.Interface)
+				bindErr = bindToDevice(int(fd), cfg.Interface)
 			})
 			return errors.Join(err, bindErr)
 		}
