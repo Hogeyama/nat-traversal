@@ -20,12 +20,16 @@ final class MainActivity extends Activity:
   // Filled by build(), before anything can use them.
   private var tunnelText, pcText, listNote, message, versionText: TextView = null
   private var connectButton, wakeButton, startButton, openButton, updateButton: Button = null
+  private var switchButton, powerOffButton: Button = null
   private var pcSection, readySection, list: LinearLayout = null
   private var dir: Spinner = null
   private var code: EditText = null
 
   private var visible, ready, asking, listing, starting = false
-  private var wokenAt, listedAt, checkedAt = 0L
+  private var wokenAt, listedAt, checkedAt, poweredAt = 0L
+  /** From the last listing. */
+  private var os: Option[Os] = None
+  private var powering = false
   private var offered: Option[Long] = None
   private var misses = 0
   private var stopping = Set.empty[String]
@@ -114,9 +118,12 @@ final class MainActivity extends Activity:
     message = label("")
     openButton = button("Claude を開く")(())
     show(openButton, false)
+    switchButton = button("")(os.foreach(confirmSwitch))
+    powerOffButton = button("電源を切る")(confirmPowerOff())
     readySection = column(
       heading("起動中の Remote Control", 18), listNote, list,
       heading("Remote Control を起動", 18), dir, code, startButton,
+      heading("電源", 18), switchButton, powerOffButton,
     )
     pcSection = column(heading("PC", 20), pcText, wakeButton, readySection)
 
@@ -206,7 +213,8 @@ final class MainActivity extends Activity:
       asking = true
       ask(Pc.ready()) { result =>
         asking = false
-        ready = result.getOrElse(false)
+        // The PC still answers for a few seconds after it was told to go.
+        ready = result.getOrElse(false) && System.currentTimeMillis - poweredAt > 30_000
         misses = if result.isSuccess then 0 else misses + 1
         // The tunnel itself would notice only after three minutes.
         if misses == 2 then app.vpn.recheck()
@@ -237,7 +245,7 @@ final class MainActivity extends Activity:
     show(pcSection, connected)
     val waking = !ready && System.currentTimeMillis - wokenAt < 120_000
     pcText.setText(
-      if ready then "起動しています"
+      if ready then os.fold("起動しています")(o => s"${o.label} で起動しています")
       else if misses > 0 then "Pi に接続できません"
       else if waking then "起動を待っています…"
       else "応答がありません")
@@ -245,6 +253,10 @@ final class MainActivity extends Activity:
     wakeButton.setEnabled(!waking)
     show(readySection, ready)
     startButton.setEnabled(!starting)
+    show(switchButton, os.isDefined)
+    for o <- os do switchButton.setText(s"${o.other.label} で再起動")
+    switchButton.setEnabled(!powering)
+    powerOffButton.setEnabled(!powering)
     show(updateButton, connected && offered.isDefined)
     updateButton.setText(if app.updating then "更新しています…" else "アプリを更新")
     updateButton.setEnabled(!app.updating)
@@ -284,11 +296,13 @@ final class MainActivity extends Activity:
       listing = false
       listedAt = System.currentTimeMillis
       list.removeAllViews()
+      os = result.toOption.flatMap(_.os)
       result match
-        case Success(running) =>
-          note(if running.isEmpty then "ありません" else "")
-          running.foreach(s => list.addView(row(s)))
+        case Success(listing) =>
+          note(if listing.running.isEmpty then "ありません" else "")
+          listing.running.foreach(s => list.addView(row(s)))
         case Failure(e) => note(s"一覧を取得できません: ${reason(e)}")
+      render()
     }
 
   private def row(service: Service): View =
@@ -318,6 +332,38 @@ final class MainActivity extends Activity:
       refresh()
     }
     refresh()
+
+  private def confirmSwitch(from: Os): Unit =
+    confirmPower(s"${from.other.label} で再起動しますか？", "再起動")(Pc.switchOs(), s"${from.other.label} で再起動しています…", waitForIt = true)
+
+  private def confirmPowerOff(): Unit =
+    confirmPower("PC の電源を切りますか？", "電源を切る")(Pc.powerOff(), "電源を切りました。", waitForIt = false)
+
+  private def confirmPower(question: String, yes: String)(work: => Unit, done: String, waitForIt: Boolean): Unit =
+    AlertDialog.Builder(this)
+      .setMessage(s"${question}起動中の Remote Control はすべて終了します。")
+      .setNegativeButton("やめる", null)
+      .setPositiveButton(yes, (_, _) => power(work, done, waitForIt))
+      .show()
+
+  private def power(work: => Unit, done: String, waitForIt: Boolean): Unit =
+    powering = true
+    say("")
+    render()
+    ask(work) { result =>
+      powering = false
+      result match
+        case Success(_) =>
+          say(done)
+          show(openButton, false)
+          ready = false
+          os = None
+          poweredAt = System.currentTimeMillis
+          // After a reboot, show that it is coming back.
+          wokenAt = if waitForIt then poweredAt else 0
+        case Failure(e) => say(reason(e))
+      render()
+    }
 
   private def start(): Unit =
     val digits = code.getText.toString

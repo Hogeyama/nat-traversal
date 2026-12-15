@@ -13,6 +13,15 @@ final case class Service(name: String, busy: Int, idle: Int, stopsIn: Option[Int
     val sessions = if parts.isEmpty then "セッションなし" else parts.mkString("、")
     stopsIn.fold(sessions)(s => s"$sessions（使わなければ約 ${(s + 59) / 60} 分後に終了）")
 
+/** Which OS of the PC's dual boot is running. */
+enum Os(val label: String):
+  case NixOS extends Os("NixOS")
+  case Windows extends Os("Windows")
+  def other: Os = if this == NixOS then Windows else NixOS
+
+/** What runs on the PC. os is None when the PC is too old to say. */
+final case class Listing(os: Option[Os], running: Seq[Service])
+
 /** The wake page on the Pi (nix-config, raspi/wake). Every call blocks. */
 object Pc:
   private val Base = "http://10.8.0.1:8080"
@@ -24,14 +33,25 @@ object Pc:
   def ready(): Boolean = call("/status", None, 5).getBoolean("ready")
   def wake(): Unit = call("/wake", Some(JSONObject()), 10)
 
-  def list(): Seq[Service] =
-    val running = call("/list", None, 120).getJSONArray("running")
-    (0 until running.length).map(running.getJSONObject).map { s =>
+  def list(): Listing =
+    val reply = call("/list", None, 120)
+    val running = reply.getJSONArray("running")
+    val os = reply.optString("os") match
+      case "nixos"   => Some(Os.NixOS)
+      case "windows" => Some(Os.Windows)
+      case _         => None
+    Listing(os, (0 until running.length).map(running.getJSONObject).map { s =>
       Service(s.getString("name"), s.getInt("busy"), s.getInt("idle"),
         if s.isNull("stops_in") then None else Some(s.getDouble("stops_in").toInt))
-    }
+    })
 
   def stop(dir: String): Unit = call("/stop", Some(JSONObject().put("dir", dir)), 120)
+
+  /** Both return at once; the PC acts a few seconds later. */
+  def powerOff(): Unit = power("poweroff")
+  /** Reboots into the other OS. */
+  def switchOs(): Unit = power("switch-os")
+  private def power(action: String): Unit = call("/power", Some(JSONObject().put("action", action)), 120)
 
   /** Returns the claude.ai address to open. */
   def start(dir: String, code: String): String =
